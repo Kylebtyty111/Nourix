@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.local
+*.tsbuildinfo
+Nourix_Backup*.json
+Nourix_*.xlsx
+Nourix_*.csv
+playwright-report/
+test-results/
