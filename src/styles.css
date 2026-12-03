@@ -480,16 +480,19 @@ fieldset {
   flex: 1;
 }
 .sheet {
+  box-sizing: border-box;
   color: var(--text);
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 20px;
   padding: 0;
   width: min(610px, calc(100% - 30px));
+  max-width: 100%;
   max-height: calc(100dvh - 32px);
   margin: auto;
   box-shadow: 0 24px 80px #0006;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
 }
 .sheet::backdrop {
@@ -511,8 +514,17 @@ fieldset {
 .sheet-content {
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 13px;
+  overflow-wrap: anywhere;
 }
+.sheet-content :is(.stack, .stack-tight, .selection-list, .list-box) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sheet-head > div { min-width: 0; overflow-wrap: anywhere; }
+.sheet-content .tabs { width: 100%; }
+.sheet-content .tabs button { min-width: 0; max-width: 100%; }
+.sheet-content .search input { width: 0; }
 .dialog-actions {
   justify-content: flex-end;
 }
@@ -658,6 +670,8 @@ fieldset {
 .selection-list button[aria-pressed='true'] {
   border-color: var(--accent);
 }
+.selection-list button > span { min-width: 0; overflow-wrap: anywhere; }
+.selection-list button > small { flex: 0 0 auto; max-width: 36%; text-align: right; }
 .list-box {
   padding: 2px 11px;
   border: 1px solid var(--line);
@@ -795,13 +809,22 @@ fieldset {
     padding: 13px;
   }
   .sheet {
-    margin: auto 0 0;
+    position: fixed;
+    inset: auto 0 0;
+    margin: 0;
     width: 100%;
     max-height: calc(100dvh - max(16px, env(safe-area-inset-top)));
     border-radius: 19px 19px 0 0;
   }
   .sheet-content {
-    padding: 13px 13px calc(13px + env(safe-area-inset-bottom));
+    padding: 13px max(13px, env(safe-area-inset-right)) calc(13px + env(safe-area-inset-bottom)) max(13px, env(safe-area-inset-left));
+  }
+  .sheet-head {
+    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  }
+  .sheet-content .tabs button {
+    flex: 1 0 calc((100% - 8px) / 3);
+    padding-inline: 5px;
   }
   .calendar {
     gap: 3px;
