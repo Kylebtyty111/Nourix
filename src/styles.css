@@ -842,3 +842,21 @@ fieldset {
     transition-duration: 0.01ms !important;
   }
 }
+
+.shopping-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+@media (max-width: 540px) {
+  .shopping-template-row {
+    flex-wrap: wrap;
+  }
+  .shopping-template-row > .row-body {
+    flex-basis: 100%;
+  }
+  .shopping-template-row .shopping-item-actions {
+    margin-inline-start: auto;
+  }
+}

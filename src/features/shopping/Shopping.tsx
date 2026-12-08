@@ -8,7 +8,6 @@ import {
   ListPlus,
   Pencil,
   Plus,
-  RotateCcw,
   ShoppingBasket,
   Tags,
   Trash2,
@@ -37,10 +36,10 @@ import type { Row } from '../../domain/model'
 import { decimal, format } from '../../domain/nutrition'
 import { searchTerm } from '../../services/catalog'
 import {
-  applyToTemplate,
+  addShoppingTemplate,
   defaultShoppingSettings,
   initializeShopping,
-  restoreShopping,
+  finishShopping,
   shoppingProgress,
   shoppingUnits,
 } from '../../services/shopping'
@@ -52,9 +51,8 @@ type Item = Current | Template
 const isCurrent = (item?: Item): item is Current => !!item && 'isChecked' in item
 export default function Shopping() {
   const [template, setTemplate] = useState(false)
-  const [editCurrent, setEditCurrent] = useState(false)
   const [editor, setEditor] = useState<{ item?: Item }>()
-  const [confirm, setConfirm] = useState<'finish' | 'restore' | { remove: Item }>()
+  const [confirm, setConfirm] = useState<'finish' | { remove: Item }>()
   const [categoryEditor, setCategoryEditor] = useState(false)
   const [optimistic, setOptimistic] = useState(
     new Map<string, { checked: boolean; token: number; committed: boolean }>(),
@@ -108,26 +106,30 @@ export default function Shopping() {
   const progress = shoppingProgress(display)
   const finish = () =>
     void run(async () => {
-      const complete = await restoreShopping(db, true)
+      const complete = await finishShopping(db, true)
       if (!complete) setConfirm('finish')
-      else notify('Закуп завершён. Список готов к следующей неделе')
+      else notify('Закуп завершён. Текущий список очищен')
     })
   const rows: Item[] = template ? templates : display
-  const changeMode = (next: boolean) => {
-    setTemplate(next)
-    setEditCurrent(false)
+  function addFromTemplate() {
+    void run(addShoppingTemplate, (count) => {
+      notify(count ? 'Добавлено из шаблона: ' + count : 'Все продукты из шаблона уже в списке')
+      setTemplate(false)
+    })
   }
-  const movesAllowed = template || editCurrent
+  const movesAllowed = template
   return (
     <>
       <Heading
         title="Покупки"
-        description={template ? 'Постоянный шаблон · Еженедельный закуп' : 'Еженедельный закуп'}
+        description={
+          template ? 'Сохрани продукты для будущих закупок' : 'Шаблон и разовые продукты для этой покупки'
+        }
         actions={
           settings.templateInitialized && (
             <Button kind="primary" onClick={() => setEditor({})}>
               <Plus size={18} />
-              Добавить продукт
+              {template ? 'Добавить в шаблон' : 'Добавить продукт'}
             </Button>
           )
         }
@@ -140,7 +142,12 @@ export default function Shopping() {
               <Button
                 kind="primary"
                 disabled={busy}
-                onClick={() => void run(() => initializeShopping(true), 'Шаблон и текущий список готовы')}
+                onClick={() =>
+                  void run(
+                    () => initializeShopping(true),
+                    () => setTemplate(true),
+                  )
+                }
               >
                 Использовать пример
               </Button>
@@ -149,11 +156,11 @@ export default function Shopping() {
                 onClick={() =>
                   void run(
                     () => initializeShopping(false),
-                    () => changeMode(true),
+                    () => setTemplate(true),
                   )
                 }
               >
-                Начать с пустого
+                Создать пустой шаблон
               </Button>
             </div>
           </Empty>
@@ -172,7 +179,13 @@ export default function Shopping() {
                     <small>Позиций в шаблоне: {templates.length}</small>
                   </div>
                 </div>
-                <Button onClick={() => changeMode(false)}>К текущему списку</Button>
+                <div className="actions">
+                  <Button disabled={busy || !templates.length} onClick={addFromTemplate}>
+                    <ListPlus size={16} />
+                    Добавить из шаблона
+                  </Button>
+                  <Button onClick={() => setTemplate(false)}>К текущему списку</Button>
+                </div>
               </div>
             ) : (
               <>
@@ -196,18 +209,6 @@ export default function Shopping() {
                     <Check size={17} />
                     Завершить закуп
                   </Button>
-                  <Button
-                    disabled={busy || savingChecks || !progress.checked}
-                    onClick={() =>
-                      void run(
-                        () => db.shoppingCurrent.toCollection().modify({ isChecked: false }),
-                        'Все отметки сняты',
-                      )
-                    }
-                  >
-                    <RotateCcw size={15} />
-                    Снять все галочки
-                  </Button>
                 </div>
               </>
             )}
@@ -215,17 +216,13 @@ export default function Shopping() {
           <div className="actions">
             {!template && (
               <>
-                <Button onClick={() => setEditCurrent(!editCurrent)}>
-                  <Pencil size={16} />
-                  {editCurrent ? 'Готово' : 'Изменить текущий список'}
-                </Button>
-                <Button onClick={() => changeMode(true)}>
+                <Button onClick={() => setTemplate(true)}>
                   <ClipboardList size={16} />
-                  Редактировать шаблон
+                  {templates.length ? 'Редактировать шаблон' : 'Создать шаблон'}
                 </Button>
-                <Button onClick={() => setConfirm('restore')}>
-                  <RotateCcw size={16} />
-                  Восстановить из шаблона
+                <Button disabled={busy || !templates.length} onClick={addFromTemplate}>
+                  <ListPlus size={16} />
+                  Добавить из шаблона
                 </Button>
               </>
             )}
@@ -262,19 +259,23 @@ export default function Shopping() {
                 }
                 icon={<ListPlus size={20} />}
               >
-                {!!rows.length && 'Можно завершить закуп или изменить отображение отмеченных позиций.'}
+                {rows.length
+                  ? 'Можно завершить закуп или показать все позиции.'
+                  : template
+                    ? 'Добавь продукты, которые покупаешь регулярно.'
+                    : 'Добавь продукты из шаблона или внеси разовые покупки.'}
               </Empty>
             </section>
           )}
           {categories.map((category) => {
             const group = rows.filter((row) => row.categoryId === category.id)
             const visible =
-              !template && !editCurrent && settings.checkedItemsDisplayMode === 'hide'
+              !template && settings.checkedItemsDisplayMode === 'hide'
                 ? group.filter((row) => !isCurrent(row) || !row.isChecked)
                 : group
             if (!visible.length) return null
             const sorted =
-              !template && !editCurrent && settings.checkedItemsDisplayMode === 'bottom'
+              !template && settings.checkedItemsDisplayMode === 'bottom'
                 ? [...visible].sort(
                     (a, b) => Number(isCurrent(a) && a.isChecked) - Number(isCurrent(b) && b.isChecked),
                   )
@@ -294,7 +295,7 @@ export default function Shopping() {
                       </span>
                     )
                     return (
-                      <div key={row.id} className="row">
+                      <div key={row.id} className={template ? 'row shopping-template-row' : 'row'}>
                         {isCurrent(row) ? (
                           <label className={'shop-check ' + (row.isChecked ? 'checked' : '')}>
                             <input
@@ -307,27 +308,38 @@ export default function Shopping() {
                         ) : (
                           itemText
                         )}
-                        {movesAllowed && (
-                          <>
-                            <IconButton
-                              label={'Выше · ' + row.name}
-                              disabled={busy || index === 0}
-                              onClick={() => void run(() => moveItem(row, sorted[index - 1]))}
-                            >
-                              <ArrowUp size={15} />
-                            </IconButton>
-                            <IconButton
-                              label={'Ниже · ' + row.name}
-                              disabled={busy || index === sorted.length - 1}
-                              onClick={() => void run(() => moveItem(row, sorted[index + 1]))}
-                            >
-                              <ArrowDown size={15} />
-                            </IconButton>
-                          </>
-                        )}
-                        <IconButton label={'Изменить · ' + row.name} onClick={() => setEditor({ item: row })}>
-                          <Pencil size={16} />
-                        </IconButton>
+                        <div className="shopping-item-actions">
+                          {movesAllowed && (
+                            <>
+                              <IconButton
+                                label={'Выше · ' + row.name}
+                                disabled={busy || index === 0}
+                                onClick={() => void run(() => moveItem(row, sorted[index - 1]))}
+                              >
+                                <ArrowUp size={15} />
+                              </IconButton>
+                              <IconButton
+                                label={'Ниже · ' + row.name}
+                                disabled={busy || index === sorted.length - 1}
+                                onClick={() => void run(() => moveItem(row, sorted[index + 1]))}
+                              >
+                                <ArrowDown size={15} />
+                              </IconButton>
+                            </>
+                          )}
+                          <IconButton
+                            label={'Изменить · ' + row.name}
+                            onClick={() => setEditor({ item: row })}
+                          >
+                            <Pencil size={16} />
+                          </IconButton>
+                          <IconButton
+                            label={(template ? 'Удалить из шаблона · ' : 'Удалить из списка · ') + row.name}
+                            onClick={() => setConfirm({ remove: row })}
+                          >
+                            <Trash2 size={16} />
+                          </IconButton>
+                        </div>
                       </div>
                     )
                   })}
@@ -355,33 +367,25 @@ export default function Shopping() {
           title={
             confirm === 'finish'
               ? 'Завершить закуп?'
-              : confirm === 'restore'
-                ? 'Восстановить список из шаблона?'
-                : 'Удалить позицию?'
+              : isCurrent(confirm.remove)
+                ? 'Убрать из текущего списка?'
+                : 'Удалить из шаблона?'
           }
           description={
             confirm === 'finish'
-              ? 'Есть неотмеченные продукты. Список будет заново сформирован из шаблона.'
-              : confirm === 'restore'
-                ? 'Временные изменения и галочки будут сброшены.'
-                : confirm.remove.name
+              ? 'Остались неотмеченные продукты. При завершении текущий список очистится, а шаблон сохранится.'
+              : confirm.remove.name
           }
-          action={
-            confirm === 'finish' ? 'Завершить закуп' : confirm === 'restore' ? 'Восстановить' : 'Удалить'
-          }
+          action={confirm === 'finish' ? 'Завершить закуп' : 'Удалить'}
           onClose={() => setConfirm(undefined)}
           onConfirm={async () => {
             if (typeof confirm === 'string') {
-              await restoreShopping()
-              notify(
-                confirm === 'finish'
-                  ? 'Закуп завершён. Список готов к следующей неделе'
-                  : 'Список восстановлен из шаблона',
-              )
+              await finishShopping()
+              notify('Закуп завершён. Текущий список очищен')
             } else if (isCurrent(confirm.remove)) {
               const removed = confirm.remove
               await db.shoppingCurrent.delete(removed.id)
-              notify('Позиция убрана из текущего списка', () => db.shoppingCurrent.add(removed))
+              notify('Позиция убрана из текущего списка')
             } else {
               const id = confirm.remove.id
               await db.transaction('rw', [db.shoppingTemplates, db.shoppingCurrent], async () => {
@@ -441,7 +445,18 @@ function ItemEditor({
   )
   const notify = useNotice()
   return (
-    <Modal title={item ? 'Изменить позицию' : 'Добавить продукт'} onClose={onClose}>
+    <Modal
+      title={
+        item
+          ? template
+            ? 'Изменить продукт в шаблоне'
+            : 'Изменить продукт в списке'
+          : template
+            ? 'Добавить в шаблон'
+            : 'Добавить продукт'
+      }
+      onClose={onClose}
+    >
       <SubmitForm
         save={async (data) => {
           await db.transaction(
@@ -481,7 +496,6 @@ function ItemEditor({
                   isChecked: isCurrent(item) && item.isChecked,
                 })
                 await db.shoppingCurrent.put(current)
-                if (data.has('template')) await applyToTemplate(current)
               }
             },
           )
@@ -563,12 +577,6 @@ function ItemEditor({
             <Field label="Заметка">
               <textarea name="notes" defaultValue={item?.notes} maxLength={3000} />
             </Field>
-            {!template && (
-              <label className="check-label">
-                <input name="template" type="checkbox" />
-                Применить также к постоянному шаблону
-              </label>
-            )}
             <div className="actions">
               <Button kind="primary" type="submit" disabled={busy}>
                 Сохранить

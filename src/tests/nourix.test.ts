@@ -21,7 +21,12 @@ import { errorText } from '../components/ui'
 import { estimateStorage } from '../services/cache'
 import { createBackup, parseBackup, restoreBackup } from '../services/backup'
 import { addItems, copyEntries, getDay, getTimeline, saveGoal, setCompleted } from '../services/diary'
-import { applyToTemplate, initializeShopping, restoreShopping, shoppingProgress } from '../services/shopping'
+import {
+  addShoppingTemplate,
+  finishShopping,
+  initializeShopping,
+  shoppingProgress,
+} from '../services/shopping'
 import { applyCleanup, automaticCleanup, cleanupPlan, readData, resetData } from '../services/storage'
 import {
   decodeCsv,
@@ -247,6 +252,7 @@ describe('Данные IndexedDB и обмен файлами', () => {
   })
   it('очищает выбранную историю, сохраняя измерения, каталог и покупки', async () => {
     await initializeShopping(true)
+    await addShoppingTemplate()
     await addItems([item()], first, 'lunch')
     await addItems([item()], later, 'lunch')
     await db.weights.add({ ...stamp(), date: first, value: 79 })
@@ -276,8 +282,10 @@ describe('Данные IndexedDB и обмен файлами', () => {
     await expect(applyCleanup(options, plan)).rejects.toThrow('Данные изменились')
     expect(await db.entries.count()).toBe(2)
   })
-  it('сохраняет галочки, временные изменения, восстанавливает шаблон без истории', async () => {
+  it('пополняет покупки без дублей и очищает текущий список при завершении', async () => {
     await initializeShopping(true)
+    await addShoppingTemplate()
+    expect(await addShoppingTemplate()).toBe(0)
     const sample = (await db.shoppingCurrent.toArray()).find((row) => row.unit === 'кг')!
     const sampleTemplate = await db.shoppingTemplates.get(sample.templateItemId!)
     await db.shoppingCurrent.update(sample.id, { quantity: 12.5, unit: 'мешок', isChecked: true })
@@ -295,14 +303,18 @@ describe('Данные IndexedDB и обмен файлами', () => {
       count: 19,
       percent: 5,
     })
-    expect(await restoreShopping(db, true)).toBe(false)
+    expect(await finishShopping(db, true)).toBe(false)
     await db.shoppingCurrent.toCollection().modify({ isChecked: false })
     expect(await db.shoppingCurrent.get(sample.id)).toMatchObject({
       quantity: 12.5,
       unit: 'мешок',
       isChecked: false,
     })
-    await restoreShopping()
+    expect(await addShoppingTemplate()).toBe(0)
+    await finishShopping()
+    expect(await db.shoppingCurrent.count()).toBe(0)
+    expect(await db.shoppingTemplates.count()).toBe(18)
+    expect(await addShoppingTemplate()).toBe(18)
     expect(shoppingProgress(await db.shoppingCurrent.toArray())).toEqual({
       checked: 0,
       count: 18,
@@ -316,20 +328,30 @@ describe('Данные IndexedDB и обмен файлами', () => {
     expect(db.tables.some((row) => row.name.toLowerCase().includes('shoppinghistory'))).toBe(false)
     await db.shoppingTemplates.clear()
     await initializeShopping(true)
+    await addShoppingTemplate()
     expect(await db.shoppingTemplates.count()).toBe(0)
   })
-  it('явно переносит изменение из текущего списка в шаблон', async () => {
+  it('создаёт шаблон отдельно и добавляет только отсутствующие позиции, сохраняя разовые покупки и галочки', async () => {
     await initializeShopping(true)
-    const row = (await db.shoppingCurrent.toArray())[0]
-    await applyToTemplate({ ...row, quantity: 12 })
-    expect((await db.shoppingTemplates.get(row.templateItemId!))?.quantity).toBe(12)
-    await restoreShopping()
-    expect(
-      (await db.shoppingCurrent.where('templateItemId').equals(row.templateItemId!).first())?.quantity,
-    ).toBe(12)
+    expect(await db.shoppingCurrent.count()).toBe(0)
+    const firstTemplate = (await db.shoppingTemplates.toArray())[0]
+    await addShoppingTemplate()
+    const existing = (await db.shoppingCurrent.where('templateItemId').equals(firstTemplate.id).first())!
+    await db.shoppingCurrent.update(existing.id, { quantity: 12, isChecked: true })
+    await db.shoppingCurrent.add({
+      ...existing,
+      id: crypto.randomUUID(),
+      name: 'Разовая покупка',
+      templateItemId: undefined,
+    })
+    await db.shoppingTemplates.add({ ...firstTemplate, id: crypto.randomUUID(), name: 'Новая позиция' })
+    expect(await addShoppingTemplate()).toBe(1)
+    expect(await db.shoppingCurrent.get(existing.id)).toMatchObject({ quantity: 12, isChecked: true })
+    expect(await db.shoppingCurrent.count()).toBe(20)
   })
   it('проверяет и восстанавливает полный JSON вместе с отметками и архивом', async () => {
     await initializeShopping(true)
+    await addShoppingTemplate()
     const sample = (await db.shoppingCurrent.toArray())[0]
     await db.shoppingCurrent.update(sample.id, { isChecked: true })
     await addItems([item()], first, 'lunch')
